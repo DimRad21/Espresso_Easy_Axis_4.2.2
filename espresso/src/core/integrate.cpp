@@ -679,12 +679,12 @@ void add_Brown_Neel_rotation(){
       auto delta_m = -0.5 * time_step * (normal_part - m*Ito) - noise_coef * llg_noise_part;
       Utils::Quaternion<double> delta_n; 
 
-      // Если объект не вращается, возвращаем значение дельта-кватерниона сразу
+      // Если объект не вращается, кватернион director = 0
       if (!p.can_rotate()) {
-       delta_n = p.delta_dir_quat()- Utils::convert_director_to_quaternion(n);
+       delta_n = p.quat() - Utils::convert_director_to_quaternion(n);
       }
       else{
-      // Иначе вычисляем разность между кватернионом направления объекта и направляющим кватернионом n
+      // иначе кватернион остается самим собой
       delta_n = p.delta_dir_quat();
       }
       Utils::Vector3d delta_u = Utils::convert_quaternion_to_director(delta_n);

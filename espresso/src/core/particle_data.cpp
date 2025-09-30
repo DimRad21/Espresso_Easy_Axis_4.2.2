@@ -493,14 +493,12 @@ void set_particle_sigma_m(int part, double sigma_m) {
 
 void set_particle_easy_axis(int part, Utils::Vector3d const &easy_axis) {
   Utils::Quaternion<double> quat;
-  Utils::Quaternion<double> zero_quat;
+  
   double sigma_m;
 
-  Utils::Quaternion<double> previous_quat;
-  Utils::Quaternion<double> current_quat;
 
   // Сохраняем предыдущий кватернион
-  previous_quat = current_quat;
+  
 
   std::tie(quat, sigma_m) = convert_easy_axis_to_quat(easy_axis);
 
@@ -508,20 +506,13 @@ void set_particle_easy_axis(int part, Utils::Vector3d const &easy_axis) {
     //quat[0], quat[1], quat[2], quat[3]);
 
   // Обновляем текущий кватернион
-  current_quat = quat;
+
 
   // Устанавливаем текущий кватернион и sigma_m
   set_particle_sigma_m(part, sigma_m);
   set_particle_quat(part, quat);
 
-  zero_quat = quat;
 
-  // Вычисляем разницу между предыдущим и текущим кватернионом
-  Utils::Quaternion<double> quat_difference = Utils::conjugate(previous_quat) * current_quat;
-
-  // Выводим разницу кватернионов
-  //fprintf(stderr, "Quaternion_difference = (%.20f, %.20f, %.20f, %.20f)\n", 
-  //  quat_difference[0], quat_difference[1], quat_difference[2], quat_difference[3]);
 }
 #endif
 
