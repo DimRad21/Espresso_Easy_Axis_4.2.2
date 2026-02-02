@@ -346,13 +346,15 @@ endif()
 # Boost
 #
 
-list(APPEND BOOST_COMPONENTS mpi serialization filesystem system)
+
+list(APPEND BOOST_COMPONENTS mpi serialization filesystem) # system УДАЛЕН
 
 if(WITH_TESTS)
   list(APPEND BOOST_COMPONENTS unit_test_framework)
 endif()
 
-find_package(Boost 1.69.0 REQUIRED ${BOOST_COMPONENTS})
+
+find_package(Boost 1.89.0 REQUIRED ${BOOST_COMPONENTS})
 
 #
 # Paths

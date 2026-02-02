@@ -62,6 +62,7 @@
 
 #include "constraints.hpp"
 #include "constraints/HomogeneousMagneticField.hpp"
+#include "constraints/ACMagneticField.hpp"
 
 #include <profiler/profiler.hpp>
 
@@ -593,17 +594,10 @@ void mpi_set_integ_switch(int integ_switch) {
   mpi_call_all(mpi_set_integ_switch_local, integ_switch);
 }
 
-double gaussian_random() {
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::normal_distribution<double> dist(0.0, 1.0); // среднее значение 0, стандартное отклонение 1
-  return dist(gen);
-}
-
-
 void add_Brown_Neel_rotation(){
-
+  
   Utils::Vector3d H_ext = {0.0, 0.0, 0.0};
+
   for (auto &c : Constraints::constraints) {
       auto cs = std::dynamic_pointer_cast<const Constraints::HomogeneousMagneticField>(c);
       if (cs) {
@@ -611,30 +605,27 @@ void add_Brown_Neel_rotation(){
       }
   }
 
-  //fprintf(stderr, "in add_neel_rotation: H_ext = (%.10f,%.10f,%.10f)\n",
-  //                          H_ext[0], H_ext[1], H_ext[2]);
-
+  Utils::Vector3d H_ext_ac = {0.0, 0.0, 0.0};
+  for (auto &k : Constraints::constraints) {
+      auto cs_ac = std::dynamic_pointer_cast<Constraints::ACMagneticField>(k);
+      if (cs_ac) {
+          double magnitude = cs_ac->magnitude();
+          double frequency = cs_ac->frequency();
+          double phase = cs_ac->phase_shift();
+          Utils::Vector3d direction = cs_ac->direction();
+          H_ext_ac = magnitude * std::cos(frequency* sim_time + phase) * direction;
+      }
+  }
 
   
-  //Utils::Vector3d dW = {0.0, 0.0, 0.0};
 
-  //for (auto &p : cell_structure.local_particles()) {
-
-  // Правильный способ: генерируем *отдельный* гауссовский шум для *каждого* компонента
-  //dW =  Random::noise_gaussian<RNGSalt::LANGEVIN, 3>(langevin.rng_counter(), langevin.rng_seed(), p.id());
-    
- // };
-  //dW =  Random::noise_uniform<RNGSalt::LANGEVIN, 3>(0,0,0);
-
-
-  //fprintf(stderr, "Noise: dW = (%.10f,%.10f,%.10f)\n", dW[0], dW[1], dW[2]);
 
   double lamda_llg = 0.2;
   double Ito = 1.0;
   //double noise_coef = 0;
   double inv_lamda_llg = 1.0/lamda_llg;
   double noise_coef = (1 / sqrt(2 * (1 + lamda_llg * lamda_llg)));
-
+ 
 
 
   Utils::Vector3d H_field = {0.0, 0.0, 0.0};
@@ -653,7 +644,7 @@ void add_Brown_Neel_rotation(){
       double amplitude = 2 * lamda_llg * sqrt(time_step) / sqrt(1 + lamda_llg * lamda_llg);
       dW = dW * amplitude;
       // Записываем значения в журнал
-      //fprintf(omega_log_file, "%f %f %f\n", dW[0], dW[1], dW[2]); // Предполагая, что dW имеет компоненты x,y,z
+      //(omega_log_filfprintfe, "%f %f %f\n", dW[0], dW[1], dW[2]); // Предполагая, что dW имеет компоненты x,y,z
 
     
       // Euler Muruyama scheme for LLG [Ilg2017]     
@@ -663,8 +654,22 @@ void add_Brown_Neel_rotation(){
 
 
       Utils::Vector3d H_aniso = 2 * sigma * dot_m_easy_axis * n;
-      H_field = H_ext + H_aniso;
+      
+      //Utils::Vector3d H_ext = get_H_ext(sim_time);
+      //fprintf(stderr, "sim_time = (%.6f)\n",sim_time);
+      // Получение актуального магнитного поля/силы от внешнего источника
+
+
+      // Обновление времени симуляции
+      
+      
+      H_field = H_ext + H_aniso + H_ext_ac;
+      //fprintf(stderr, "H_ext = (%.6f, %.6f, %.6f)\n", H_ext[0],H_ext[1], H_ext[2]);
+      //fprintf(stderr, "H_aniso = (%.6f, %.6f, %.6f)\n", H_aniso[0],H_aniso[1], H_aniso[2]);
+      //fprintf(stderr, "H_field = (%.6f, %.6f, %.6f)\n", H_field[0],H_field[1], H_field[2]);
       auto m_on_H = vector_product(m, H_field);
+      //fprintf(stderr, "m_on_H = (%.6f, %.6f, %.6f)\n", 
+        //m_on_H[0], m_on_H[1], m_on_H[2]);
       auto m_on_m_on_H = vector_product(m, m_on_H);
       auto normal_part = inv_lamda_llg*m_on_H + m_on_m_on_H;
 
@@ -693,6 +698,9 @@ void add_Brown_Neel_rotation(){
       auto new_dip = p.calc_dip() + delta_m + delta_u;
       p.r.dip = new_dip;
       p.r.dip.normalize();
+      //fprintf(stderr, "p.r.dip = (%.6f, %.6f, %.6f)\n", 
+        //p.r.dip[0], p.r.dip[1], p.r.dip[2]);
+
 
       auto new_easy_axis = p.calc_easy_axis() +  delta_u;
       p.r.easy_axis = new_easy_axis;
