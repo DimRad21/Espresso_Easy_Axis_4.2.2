@@ -188,7 +188,12 @@ void set_particle_dipm(int part, double dipm);
   *  @param sigma_m its new parrrametr magnetic anisotropy.
   */
  void set_particle_sigma_m(int part, double sigma_m);
-
+ 
+ void set_particle_lambda_llg(int part, double lambda_llg);
+ /** Call only on the head node: set particle parametr magnetic anisotropy (absolute value).
+  *  @param part the particle.
+  *  @param lambda_llg its new parrrametr magnetic anisotropy.
+  */
 #endif
 
 #ifdef VIRTUAL_SITES

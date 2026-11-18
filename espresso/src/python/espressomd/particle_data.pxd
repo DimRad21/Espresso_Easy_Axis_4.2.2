@@ -63,9 +63,11 @@ cdef extern from "Particle.hpp":
         Vector3d omega()
         Vector3d torque()
         Quaternion[double] quat()
+        Quaternion[double] quat_dip()
         
         double dipm()
         double sigma_m()
+        double lambda_llg()
         bint is_virtual()
         Vector3d ext_force()
         Vector3d ext_torque()
@@ -117,6 +119,8 @@ cdef extern from "particle_data.hpp":
 
         void set_particle_easy_axis(int part, const Vector3d & easy_axis)
         void set_particle_sigma_m(int part, double sigma_m)
+
+        void set_particle_lambda_llg(int part, double lambda_llg)
 
     IF VIRTUAL_SITES:
         void set_particle_virtual(int part, int isVirtual)

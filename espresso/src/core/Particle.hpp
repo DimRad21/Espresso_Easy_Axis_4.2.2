@@ -154,6 +154,8 @@ struct ParticleProperties {
   double dipm = 0.;
 
   double sigma_m = 0;
+
+  double lambda_llg = 0.2;
 #endif
 
 #ifdef VIRTUAL_SITES_RELATIVE
@@ -234,6 +236,7 @@ struct ParticleProperties {
 #ifdef DIPOLES
     ar &dipm;
     ar &sigma_m;
+    ar &lambda_llg;
 #endif
 
 #ifdef VIRTUAL_SITES
@@ -364,8 +367,10 @@ struct ParticleForce {
   ParticleForce &operator=(ParticleForce const &) = default;
   ParticleForce(const Utils::Vector3d &f) : f(f) {}
 #ifdef ROTATION
+  #ifdef ROTATION
   ParticleForce(const Utils::Vector3d &f, const Utils::Vector3d &torque)
-      : f(f), torque(torque) {}
+        : f(f), torque(torque) {}
+#endif
 #endif
 
   friend ParticleForce operator+(ParticleForce const &lhs,
@@ -577,6 +582,9 @@ public:
 
   auto const &sigma_m() const { return p.sigma_m; }
   auto &sigma_m() { return p.sigma_m; }
+
+  auto const &lambda_llg() const { return p.lambda_llg; }
+  auto &lambda_llg() { return p.lambda_llg; }
 
  // \auto calc_dip() const { return r.calc_dip();}
   auto calc_dip() const { return r.calc_dip() * dipm(); }

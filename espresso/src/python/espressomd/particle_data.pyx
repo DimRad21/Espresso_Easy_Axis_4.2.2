@@ -472,7 +472,7 @@ cdef class ParticleHandle:
             def __get__(self):
                 self.update_particle_data()
 
-                cdef Quaternion[double] q = self.particle_data.quat()
+                cdef Quaternion[double] q = self.particle_data.quat_dip()
                 return array_locked([q[0], q[1], q[2], q[3]])
 
 
@@ -842,6 +842,27 @@ cdef class ParticleHandle:
             def __get__(self):
                 self.update_particle_data()
                 return self.particle_data.sigma_m()
+
+         # Parametr damphing ratio
+        property lambda_llg:
+            """
+            The magnitude of the .
+
+            lambda_llg : :obj:`float`
+
+            .. note::
+               This needs the feature ``DIPOLES``.
+
+            """
+
+            def __set__(self, lambda_llg):
+                check_type_or_throw_except(
+                    lambda_llg, 1, float, "Magnitude of dipole moment has to be 1 float.")
+                set_particle_lambda_llg(self._id, lambda_llg)
+
+            def __get__(self):
+                self.update_particle_data()
+                return self.particle_data.lambda_llg()
 
     IF EXTERNAL_FORCES:
         property ext_force:

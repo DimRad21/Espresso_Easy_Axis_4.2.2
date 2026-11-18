@@ -32,7 +32,7 @@
 #include "integrators/stokesian_dynamics_inline.hpp"
 #include "integrators/velocity_verlet_inline.hpp"
 #include "integrators/velocity_verlet_npt.hpp"
-
+#include "thermostats/langevin_inline.hpp"
 
 #include "Particle.hpp"
 
@@ -58,6 +58,14 @@
 #include "signalhandling.hpp"
 #include "thermostat.hpp"
 #include "virtual_sites.hpp"
+#include "magnetostatics/dp3m.hpp"
+#include "p3m/interpolation.hpp"
+#include "cells.hpp"
+#include "constraints.hpp"
+#include "constraints/HomogeneousMagneticField.hpp"
+#include "constraints/ACMagneticField.hpp"
+#include "particle_data.hpp"
+#include "grid.hpp"
 
 
 #include "constraints.hpp"
@@ -284,8 +292,11 @@ int integrate(int n_steps, int reuse_forces) {
 
     force_calc(cell_structure, time_step, temperature);
 
+        // <<< ВЕРНУТЬ (как в чистой 4.2.2)
     if (integ_switch != INTEG_METHOD_STEEPEST_DESCENT) {
-
+#ifdef ROTATION
+      convert_initial_torques(cell_structure.local_particles());
+#endif
     }
 
     ESPRESSO_PROFILER_MARK_END("Initial Force Calculation");
@@ -352,6 +363,11 @@ int integrate(int n_steps, int reuse_forces) {
     particles = cell_structure.local_particles();
 
     force_calc(cell_structure, time_step, temperature);
+
+    // Неелевское вращение сразу после расчета сил/полей
+    if (integ_switch != INTEG_METHOD_STEEPEST_DESCENT) {
+        add_Brown_Neel_rotation();
+    }
 
 #ifdef VIRTUAL_SITES
     virtual_sites()->after_force_calc();
@@ -594,127 +610,123 @@ void mpi_set_integ_switch(int integ_switch) {
   mpi_call_all(mpi_set_integ_switch_local, integ_switch);
 }
 
-void add_Brown_Neel_rotation(){
-  
-  Utils::Vector3d H_ext = {0.0, 0.0, 0.0};
 
-  for (auto &c : Constraints::constraints) {
-      auto cs = std::dynamic_pointer_cast<const Constraints::HomogeneousMagneticField>(c);
-      if (cs) {
-        H_ext = cs->H();
-      }
-  }
+// <<< ДОБАВЛЕНО: гиромагнитное отношение ЛЛГ (<= 0: time_step в единицах tau0, как раньше)
+double llg_gamma = -1.0;
+double get_llg_gamma() { return llg_gamma; }
+void mpi_set_llg_gamma_local(double g) { llg_gamma = g; }
+REGISTER_CALLBACK(mpi_set_llg_gamma_local)
+void mpi_set_llg_gamma(double g) { mpi_call_all(mpi_set_llg_gamma_local, g); }
 
-  Utils::Vector3d H_ext_ac = {0.0, 0.0, 0.0};
-  for (auto &k : Constraints::constraints) {
-      auto cs_ac = std::dynamic_pointer_cast<Constraints::ACMagneticField>(k);
-      if (cs_ac) {
-          double magnitude = cs_ac->magnitude();
-          double frequency = cs_ac->frequency();
-          double phase = cs_ac->phase_shift();
-          Utils::Vector3d direction = cs_ac->direction();
-          H_ext_ac = magnitude * std::cos(frequency* sim_time + phase) * direction;
-      }
-  }
+// <<< ДОБАВЛЕНО: поворот вектора кватернионом (та же конвенция, что p.quat() * v)
+namespace {
+Utils::Vector3d rotate_vec(Utils::Quaternion<double> const &q, Utils::Vector3d const &v) {
+    Utils::Vector3d const u = {q[1], q[2], q[3]};
+    double const s = q[0];
+    return 2.0 * (u * v) * u + (s * s - u * u) * v + 2.0 * s * vector_product(u, v);
+}
+Utils::Quaternion<double> conj_quat(Utils::Quaternion<double> q) {
+    q[1] = -q[1];
+    q[2] = -q[2];
+    q[3] = -q[3];
+    return q;
+}
+} // namespace
 
-  
+// 2. Основная функция шага неелевского вращения (ЛЛГ) для зафиксированных и свободных частиц
+void add_Brown_Neel_rotation() {
+    double const kT = temperature; // <<< ДОБАВЛЕНО: kT термостата
 
+    Utils::Vector3d H_ext = {0.0, 0.0, 0.0};
+    for (auto &c : Constraints::constraints) {
+        auto cs = std::dynamic_pointer_cast<const Constraints::HomogeneousMagneticField>(c);
+        if (cs) H_ext = cs->H();
+    }
 
-  double lamda_llg = 0.2;
-  double Ito = 1.0;
-  //double noise_coef = 0;
-  double inv_lamda_llg = 1.0/lamda_llg;
-  double noise_coef = (1 / sqrt(2 * (1 + lamda_llg * lamda_llg)));
- 
+    Utils::Vector3d H_ext_ac = {0.0, 0.0, 0.0};
+    for (auto &k : Constraints::constraints) {
+        auto cs_ac = std::dynamic_pointer_cast<Constraints::ACMagneticField>(k);
+        if (cs_ac) {
+            double magnitude = cs_ac->magnitude();
+            double frequency = cs_ac->frequency();
+            double phase = cs_ac->phase_shift();
+            Utils::Vector3d direction = cs_ac->direction();
+            H_ext_ac = magnitude * std::cos(frequency * sim_time + phase) * direction;
+        }
+    }
 
+    for (auto &p : cell_structure.local_particles()) {
+        double dip_magnitude = p.dipm();
+        if (dip_magnitude == 0.0) continue;
 
-  Utils::Vector3d H_field = {0.0, 0.0, 0.0};
+        double lamda_llg = p.lambda_llg();
+        double inv_lamda_llg = 1.0 / lamda_llg;
+        double noise_coef = 1.0 / sqrt((1.0 + lamda_llg * lamda_llg));
 
-  //static FILE* omega_log_file = fopen("DW.txt", "w");
-  //static FILE* torque_log_file = fopen("torque_log.txt", "w");
-  //static FILE* delta_u_log_file = fopen("delta_u_log.txt", "w");
+        // <<< ДОБАВЛЕНО: шаг в единицах tau0 этой частицы, tau0 = dipm / (2 lambda gamma kT)
+        double dt_star = (llg_gamma > 0.0)
+                             ? 2.0 * lamda_llg * llg_gamma * kT * time_step / dip_magnitude
+                             : time_step;
 
-  for (auto &p : cell_structure.local_particles()) {
-      auto sigma = p.sigma_m();
-      auto dW = Random::noise_gaussian<RNGSalt::LANGEVIN, 3>(
-          langevin.rng_counter(),
-          langevin.rng_seed(),
-          p.id()
-      );
-      double amplitude = 2 * lamda_llg * sqrt(time_step) / sqrt(1 + lamda_llg * lamda_llg);
-      dW = dW * amplitude;
-      // Записываем значения в журнал
-      //(omega_log_filfprintfe, "%f %f %f\n", dW[0], dW[1], dW[2]); // Предполагая, что dW имеет компоненты x,y,z
+        auto sigma = p.sigma_m() / kT; // <<< ИСПРАВЛЕНО: sigma_m = K V_m (энергия), kappa = K V_m / kT
+        auto dW = Random::noise_gaussian<RNGSalt::ANISOTROPY>(langevin.rng_counter(), langevin.rng_seed(), p.id());
+        dW = dW * sqrt(dt_star); // <<< ИСПРАВЛЕНО: time_step -> dt_star
 
-    
-      // Euler Muruyama scheme for LLG [Ilg2017]     
-      Utils::Vector3d m = p.calc_dip();
-      Utils::Vector3d n = p.calc_easy_axis();
-      double dot_m_easy_axis = m * n; //dot(inner) product
+        // Переход к единичному вектору намагниченности
+        Utils::Vector3d e_i = p.calc_dip() / dip_magnitude;
+        Utils::Vector3d n = p.calc_easy_axis();
+        double dot_m_easy_axis = e_i * n;
 
+        Utils::Vector3d H_aniso = 2.0 * sigma * dot_m_easy_axis * n;
 
-      Utils::Vector3d H_aniso = 2 * sigma * dot_m_easy_axis * n;
-      
-      //Utils::Vector3d H_ext = get_H_ext(sim_time);
-      //fprintf(stderr, "sim_time = (%.6f)\n",sim_time);
-      // Получение актуального магнитного поля/силы от внешнего источника
+        // <<< ИСПРАВЛЕНО: внешние поля в безразмерном виде dipm * H / kT
+        Utils::Vector3d H_field_manual = (dip_magnitude / kT) * (H_ext + H_ext_ac) + H_aniso;
 
+        // 1. ИСКЛЮЧАЕМ ДВОЙНОЙ УЧЕТ: p.torque() уже содержит момент от H_ext, от H_ac,
+        //    от диполь-дипольных сил и, у вращающихся частиц, момент термостата.
+        // <<< ИСПРАВЛЕНО: вычитаем и AC-поле
+        Utils::Vector3d torque_dd = p.torque() - vector_product(p.calc_dip(), H_ext + H_ext_ac);
 
-      // Обновление времени симуляции
-      
-      
-      H_field = H_ext + H_aniso + H_ext_ac;
-      //fprintf(stderr, "H_ext = (%.6f, %.6f, %.6f)\n", H_ext[0],H_ext[1], H_ext[2]);
-      //fprintf(stderr, "H_aniso = (%.6f, %.6f, %.6f)\n", H_aniso[0],H_aniso[1], H_aniso[2]);
-      //fprintf(stderr, "H_field = (%.6f, %.6f, %.6f)\n", H_field[0],H_field[1], H_field[2]);
-      auto m_on_H = vector_product(m, H_field);
-      //fprintf(stderr, "m_on_H = (%.6f, %.6f, %.6f)\n", 
-        //m_on_H[0], m_on_H[1], m_on_H[2]);
-      auto m_on_m_on_H = vector_product(m, m_on_H);
-      auto normal_part = inv_lamda_llg*m_on_H + m_on_m_on_H;
+        // <<< ДОБАВЛЕНО: момент термостата (тот же, что добавил init_forces)
+        if (p.can_rotate()) {
+            torque_dd -= convert_vector_body_to_space(
+                p, friction_thermo_langevin_rotation(langevin, p, time_step, kT));
+        }
 
-      auto m_on_dW = vector_product(m, dW);
-      auto m_on_m_on_dW = vector_product(m, m_on_dW);
-    
-      auto llg_noise_part = m_on_dW + lamda_llg * m_on_m_on_dW ;
-        //- noise_coef * llg_noise_part
-      
+        // 2. e_i x H_eff
+        auto m_on_H = vector_product(e_i, H_field_manual);
+        m_on_H += torque_dd / kT; // <<< ИСПРАВЛЕНО: / dip_magnitude -> / kT
 
-        //delta_e from [Ilg2017]
-      auto delta_m = -0.5 * time_step * (normal_part - m*Ito) - noise_coef * llg_noise_part;
-      Utils::Quaternion<double> delta_n; 
+        auto m_on_m_on_H = vector_product(e_i, m_on_H);
+        auto normal_part = inv_lamda_llg * m_on_H + m_on_m_on_H;
 
-      // Если объект не вращается, кватернион director = 0
-      if (!p.can_rotate()) {
-       delta_n = p.quat() - Utils::convert_director_to_quaternion(n);
-      }
-      else{
-      // иначе кватернион остается самим собой
-      delta_n = p.delta_dir_quat();
-      }
-      Utils::Vector3d delta_u = Utils::convert_quaternion_to_director(delta_n);
+        // Стохастическая часть
+        auto m_on_dW = vector_product(e_i, dW);
+        auto m_on_m_on_dW = vector_product(e_i, m_on_dW);
+        auto llg_noise_part = m_on_dW + lamda_llg * m_on_m_on_dW;
 
+        // 3. КИНЕМАТИКА (Вращение тела частицы)
+        Utils::Vector3d delta_u = {0.0, 0.0, 0.0};
+        if (p.can_rotate()) {
+            // <<< ИСПРАВЛЕНО: delta_u = приращение e_i от поворота тела за шаг.
+            // q_old = q_new - delta_dir_quat (см. rotation.cpp)
+            Utils::Quaternion<double> q_new = p.quat();
+            Utils::Quaternion<double> q_old;
+            q_old = q_new - p.delta_dir_quat();
+            q_old.normalize();
+            delta_u = rotate_vec(q_new, rotate_vec(conj_quat(q_old), e_i)) - e_i;
 
-      auto new_dip = p.calc_dip() + delta_m + delta_u;
-      p.r.dip = new_dip;
-      p.r.dip.normalize();
-      //fprintf(stderr, "p.r.dip = (%.6f, %.6f, %.6f)\n", 
-        //p.r.dip[0], p.r.dip[1], p.r.dip[2]);
+            p.r.easy_axis = p.calc_easy_axis(); // поле нигде не читается, держим согласованным
+        }
+        // Если !p.can_rotate() (зафиксированный композит), ОЛН неподвижна, delta_u = 0.
 
+        // Эйлер-Маруяма (член -e_i после нормировки на результат не влияет)
+        auto delta_e = -0.5 * dt_star * (normal_part - e_i) - noise_coef * llg_noise_part; // <<< time_step -> dt_star
 
-      auto new_easy_axis = p.calc_easy_axis() +  delta_u;
-      p.r.easy_axis = new_easy_axis;
-      p.r.easy_axis.normalize();
+        Utils::Vector3d new_e = e_i + delta_e + delta_u;
+        new_e.normalize();
+        new_e *= dip_magnitude;
 
-
-      p.r.quat_dip = Utils::convert_dip_director_to_quaternion(p.r.dip);
-      Utils::convert_quaternion_to_director(p.r.quat_dip);
-
-      p.r.quat = Utils::convert_director_to_quaternion(p.r.easy_axis);
-      Utils::convert_quaternion_to_director(p.r.quat);
-
-
-      }
-
-
+        p.r.quat_dip = Utils::convert_dip_director_to_quaternion(new_e);
+    }
 }

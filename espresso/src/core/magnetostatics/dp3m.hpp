@@ -221,6 +221,7 @@ struct DipolarP3M {
 
     // Calculate real-space torques
     auto const torque = prefactor * (-mixmj * B_r + mixr * (mjr * C_r));
+
 #ifdef NPT
 #if USE_ERFC_APPROXIMATION
     auto const fac = prefactor * p1.dipm() * p2.dipm() * exp_adist2;

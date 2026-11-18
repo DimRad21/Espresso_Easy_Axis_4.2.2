@@ -138,7 +138,13 @@ void integrate_set_bd();
 void integrate_set_sd();
 
 /** @brief Set the velocity Verlet integrator for the NVT ensemble. */
+
 void add_Brown_Neel_rotation();
+
+// <<< ДОБАВЛЕНО: гиромагнитное отношение ЛЛГ
+extern double llg_gamma;
+double get_llg_gamma();
+void mpi_set_llg_gamma(double g);
 
 #ifdef NPT
 /** @brief Set the velocity Verlet integrator modified for the NpT ensemble
@@ -169,6 +175,10 @@ double get_time_step();
 double get_sim_time();
 
 void add_Brown_Neel_rotation();
+// <<< ДОБАВЛЕНО: гиромагнитное отношение ЛЛГ
+extern double llg_gamma;
+double get_llg_gamma();
+void mpi_set_llg_gamma(double g);
 
 /** Increase simulation time (only on head node) */
 void increment_sim_time(double amount);

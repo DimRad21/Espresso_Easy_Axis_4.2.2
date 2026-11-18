@@ -32,7 +32,8 @@ cdef class IntegratorHandle:
     # __getstate__ and __setstate__ define the pickle interaction
     def __getstate__(self):
         return {'integrator': self._integrator, 'time': self.time,
-                'time_step': self.time_step, 'force_cap': self.force_cap}
+                'time_step': self.time_step, 'force_cap': self.force_cap,
+                'llg_gamma': self.llg_gamma}
 
     def __setstate__(self, state):
         self._integrator = state['integrator']
@@ -40,6 +41,7 @@ cdef class IntegratorHandle:
         self.time = state['time']
         self.time_step = state['time_step']
         self.force_cap = state['force_cap']
+        self.llg_gamma = state.get('llg_gamma', -1.0)
 
     def get_state(self):
         """
@@ -54,6 +56,14 @@ cdef class IntegratorHandle:
 
         def __get__(self):
             return get_time_step()
+
+    property llg_gamma:
+        """LLG gyromagnetic ratio in ESPResSo units. <= 0: time_step in units of tau0."""
+        def __set__(self, double g):
+            mpi_set_llg_gamma(g)
+
+        def __get__(self):
+            return get_llg_gamma()
 
     property time:
         def __set__(self, sim_time):

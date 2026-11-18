@@ -114,6 +114,7 @@ using UpdatePropertyMessage = boost::variant
 #ifdef DIPOLES
         , UpdateProperty<double, &Prop::dipm>
         , UpdateProperty<double, &Prop::sigma_m>
+        , UpdateProperty<double, &Prop::lambda_llg>
 
 #endif
 #ifdef VIRTUAL_SITES
@@ -513,6 +514,10 @@ void set_particle_easy_axis(int part, Utils::Vector3d const &easy_axis) {
   set_particle_quat(part, quat);
 
 
+}
+
+void set_particle_lambda_llg(int part, double lambda_llg) {
+  mpi_update_particle_property<double, &ParticleProperties::lambda_llg>(part, lambda_llg);
 }
 #endif
 

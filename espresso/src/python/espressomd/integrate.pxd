@@ -32,6 +32,8 @@ cdef extern from "forcecap.hpp":
 cdef extern from "integrate.hpp":
     double get_time_step()
     double get_sim_time()
+    double get_llg_gamma()
+    void mpi_set_llg_gamma(double g)
     void mpi_set_time_step(double time_step) except +
     void mpi_set_time(double time)
 

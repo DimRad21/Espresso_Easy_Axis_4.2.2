@@ -77,7 +77,7 @@ Queue queue;
 /** @brief Retrieve breakage specification for the bond type */
 boost::optional<BreakageSpec> get_breakage_spec(int bond_type) {
   if (breakage_specs.find(bond_type) != breakage_specs.end()) {
-    return {*(breakage_specs.at(bond_type))};
+    return *(breakage_specs.at(bond_type));
   }
   return {};
 }
